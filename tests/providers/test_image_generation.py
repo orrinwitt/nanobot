@@ -1189,6 +1189,59 @@ async def test_custom_generate_http_error() -> None:
         await client.generate(prompt="draw", model="custom-image-model")
 
 
+@pytest.mark.asyncio
+async def test_custom_reference_images_use_edits_multipart(tmp_path: Path) -> None:
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    first.write_bytes(PNG_BYTES)
+    second.write_bytes(PNG_BYTES)
+    fake = FakeClient(FakeResponse({"data": [{"b64_json": RAW_B64}]}))
+    client = CustomImageGenerationClient(
+        api_key="sk-custom-test",
+        api_base="https://custom.example/v1",
+        extra_headers={"X-Test": "1"},
+        extra_body={"quality": "high"},
+        client=fake,  # type: ignore[arg-type]
+    )
+
+    response = await client.generate(
+        prompt="make a warmer version",
+        model="custom-image-model",
+        reference_images=[str(first), str(second)],
+        aspect_ratio="16:9",
+    )
+
+    assert isinstance(response, GeneratedImageResponse)
+    assert response.images == [PNG_DATA_URL]
+    call = fake.calls[0]
+    assert call["url"] == "https://custom.example/v1/images/edits"
+    assert call["headers"]["Authorization"] == "Bearer sk-custom-test"
+    assert call["headers"]["X-Test"] == "1"
+    assert "Content-Type" not in call["headers"]
+    assert "json" not in call
+    assert call["data"]["model"] == "custom-image-model"
+    assert call["data"]["prompt"] == "make a warmer version"
+    assert call["data"]["response_format"] == "b64_json"
+    assert call["data"]["size"] == "1536x1024"
+    assert call["data"]["quality"] == "high"
+    assert [item[0] for item in call["files"]] == ["image[]", "image[]"]
+    assert [item[1][0] for item in call["files"]] == ["first.png", "second.png"]
+    assert all(item[1][1].closed for item in call["files"])
+
+
+@pytest.mark.asyncio
+async def test_custom_reference_images_reject_unsupported_file(tmp_path: Path) -> None:
+    bad = tmp_path / "ref.bin"
+    bad.write_bytes(b"not-an-image")
+    client = CustomImageGenerationClient(
+        api_key="sk-custom-test",
+        api_base="https://custom.example/v1",
+    )
+
+    with pytest.raises(ImageGenerationError, match="unsupported reference image"):
+        await client.generate(prompt="edit", model="custom-image-model", reference_images=[str(bad)])
+
+
 @pytest.fixture
 def codex_oauth(monkeypatch):
     import sys

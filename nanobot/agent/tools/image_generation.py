@@ -130,6 +130,8 @@ class ImageGenerationTool(Tool):
             "extra_body": body or None,
             "proxy": self.network.resolve_proxy(provider.use_proxy) if provider else None,
         }
+        if self.config.timeout is not None:
+            kwargs["timeout"] = self.config.timeout
         return cls(**kwargs)
 
     def _resolve_reference_image(self, value: str) -> str:

@@ -56,11 +56,12 @@ Generated images are saved locally under `~/.nanobot/media/generated/YYYY-MM-DD/
 | `tools.imageGeneration.defaultAspectRatio` | `"1:1"` | Default aspect ratio when not specified in chat |
 | `tools.imageGeneration.defaultImageSize` | `"1K"` | Default size hint (e.g. `1K`, `2K`, `4K`, or `1024x1024`) |
 | `tools.imageGeneration.maxImagesPerTurn` | `4` | Maximum images per request (`1`–`8`) |
+| `tools.imageGeneration.timeout` | provider default (120s for most providers) | Request timeout in seconds — raise it for slow local or high-resolution backends |
 | `tools.imageGeneration.saveDir` | `"generated"` | Subfolder inside nanobot's media directory for saved images |
 
 ### Custom connections and advanced options
 
-You can reuse any custom connection created in **Settings → Models → Manage providers** as long as its endpoint supports the OpenAI Images API (`/images/generations`).
+You can reuse any custom connection created in **Settings → Models → Manage providers** as long as its endpoint supports the OpenAI Images API (`/images/generations`; `/images/edits` is also used when reference images are attached).
 
 For image-only request differences (such as provider-specific quality or watermark parameters), use **Advanced options → Headers / Body parameters** in Image generation settings (or `tools.imageGeneration.extraHeaders` and `extraBody` in JSON). Switching image providers in the WebUI clears those overrides automatically so settings do not leak to another service.
 
@@ -112,7 +113,7 @@ Sign in with `nanobot provider login openai-codex`, then choose **OpenAI Codex**
 
 ### Custom (OpenAI-compatible)
 
-Works with services implementing `POST /v1/images/generations` (returning `b64_json` or `url`). Requires `apiBase`; `apiKey` is optional for local servers. Reference-image edits are not supported by the generic `custom` provider.
+Works with services implementing `POST /v1/images/generations` (returning `b64_json` or `url`). Requires `apiBase`; `apiKey` is optional for local servers. When reference images are attached, the generic `custom` provider sends the OpenAI Images edit wire format to `POST {apiBase}/images/edits` (multipart `image[]` file parts plus scalar form fields) — the endpoint must accept `multipart/form-data` edits.
 
 <details>
 <summary>Manual configuration</summary>

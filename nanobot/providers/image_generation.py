@@ -327,6 +327,46 @@ class ImageGenerationProvider(ABC):
         async with httpx.AsyncClient(**self._http_client_kwargs()) as c:
             return await c.post(url, headers=headers, json=body)
 
+    async def _post_image_edit(
+        self,
+        *,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        reference_images: list[str],
+    ) -> httpx.Response:
+        """POST the OpenAI Images edit wire format (multipart file parts + form fields)."""
+        files: list[tuple[str, tuple[str, Any, str]]] = []
+        handles: list[Any] = []
+        try:
+            for path in reference_images:
+                p = Path(path).expanduser()
+                raw = p.read_bytes()
+                mime = detect_image_mime(raw)
+                if mime is None:
+                    raise ImageGenerationError(f"unsupported reference image: {p}")
+                handle = p.open("rb")
+                handles.append(handle)
+                files.append(("image[]", (p.name, handle, mime)))
+
+            client = self._client
+            if client is not None:
+                return await client.post(
+                    f"{self.api_base}/images/edits",
+                    headers=headers,
+                    data=body,
+                    files=files,
+                )
+            async with httpx.AsyncClient(**self._http_client_kwargs()) as c:
+                return await c.post(
+                    f"{self.api_base}/images/edits",
+                    headers=headers,
+                    data=body,
+                    files=files,
+                )
+        finally:
+            for handle in handles:
+                handle.close()
+
 
 class OpenRouterImageGenerationClient(ImageGenerationProvider):
     """Small async client for OpenRouter Chat Completions image generation."""
@@ -1186,45 +1226,6 @@ class OpenAIImageGenerationClient(ImageGenerationProvider):
     async def _parse_images_response(self, payload: dict[str, Any]) -> list[str]:
         return await _openai_images_from_payload(payload, proxy=self.proxy)
 
-    async def _post_image_edit(
-        self,
-        *,
-        headers: dict[str, str],
-        body: dict[str, Any],
-        reference_images: list[str],
-    ) -> httpx.Response:
-        files: list[tuple[str, tuple[str, Any, str]]] = []
-        handles: list[Any] = []
-        try:
-            for path in reference_images:
-                p = Path(path).expanduser()
-                raw = p.read_bytes()
-                mime = detect_image_mime(raw)
-                if mime is None:
-                    raise ImageGenerationError(f"unsupported reference image: {p}")
-                handle = p.open("rb")
-                handles.append(handle)
-                files.append(("image[]", (p.name, handle, mime)))
-
-            client = self._client
-            if client is not None:
-                return await client.post(
-                    f"{self.api_base}/images/edits",
-                    headers=headers,
-                    data=body,
-                    files=files,
-                )
-            async with httpx.AsyncClient(**self._http_client_kwargs()) as c:
-                return await c.post(
-                    f"{self.api_base}/images/edits",
-                    headers=headers,
-                    data=body,
-                    files=files,
-                )
-        finally:
-            for handle in handles:
-                handle.close()
-
     async def generate(
         self,
         *,
@@ -1350,13 +1351,7 @@ class CustomImageGenerationClient(ImageGenerationProvider):
         if not self.api_base:
             raise ImageGenerationError(self.missing_base_message)
 
-        if reference_images:
-            logger.warning(
-                "Custom image generation does not support reference images; "
-                "ignoring {} reference image(s) for {}",
-                len(reference_images),
-                model,
-            )
+        refs = list(reference_images or [])
 
         headers: dict[str, str] = {
             "Content-Type": "application/json",
@@ -1374,13 +1369,30 @@ class CustomImageGenerationClient(ImageGenerationProvider):
         }
         body.update(self.extra_body)
 
-        logger.info("Custom Images API request: POST {}/images/generations body={}", self.api_base, body)
-
-        response = await self._http_post(
-            f"{self.api_base}/images/generations",
-            headers=headers,
-            body=body,
-        )
+        if refs:
+            # OpenAI Images edit wire format: multipart file parts plus scalar form fields.
+            edit_headers = {
+                key: value for key, value in headers.items() if key.lower() != "content-type"
+            }
+            edit_body = _openai_multipart_form_body(body)
+            logger.info(
+                "Custom Images API request: POST {}/images/edits body={} reference_images={}",
+                self.api_base,
+                edit_body,
+                len(refs),
+            )
+            response = await self._post_image_edit(
+                headers=edit_headers,
+                body=edit_body,
+                reference_images=refs,
+            )
+        else:
+            logger.info("Custom Images API request: POST {}/images/generations body={}", self.api_base, body)
+            response = await self._http_post(
+                f"{self.api_base}/images/generations",
+                headers=headers,
+                body=body,
+            )
 
         try:
             response.raise_for_status()

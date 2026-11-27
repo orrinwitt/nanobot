@@ -126,3 +126,38 @@ async def test_image_generation_reload_failure_preserves_live_tool(
     assert result["requires_restart"] is True
     assert registry.get("generate_image") is working_tool
     assert registry.get_definitions() == definitions
+
+
+async def test_image_generation_timeout_plumbs_to_provider_client(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", tmp_path / "other-instance.json")
+    config = load_config(config_path)
+    name = create_provider_settings(config, {"name": ["Timeout gateway"], "apiBase": ["https://images.test/v1"]})
+    config.tools.image_generation.enabled = True
+    config.tools.image_generation.provider = name
+    config.tools.image_generation.timeout = 300.0
+    save_config(config, config_path)
+    registry = ToolRegistry()
+    register_image_generation_tool(config, registry, workspace=tmp_path)
+    tool = registry.get("generate_image")
+    assert isinstance(tool, ImageGenerationTool)
+    client = tool._provider_client()
+    assert client is not None
+    assert client.timeout == 300.0
+
+
+async def test_image_generation_timeout_defaults_to_provider_value(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    monkeypatch.setattr("nanobot.config.loader._current_config_path", tmp_path / "other-instance.json")
+    config = load_config(config_path)
+    name = create_provider_settings(config, {"name": ["Default gateway"], "apiBase": ["https://images.test/v1"]})
+    config.tools.image_generation.enabled = True
+    config.tools.image_generation.provider = name
+    save_config(config, config_path)
+    registry = ToolRegistry()
+    register_image_generation_tool(config, registry, workspace=tmp_path)
+    tool = registry.get("generate_image")
+    assert isinstance(tool, ImageGenerationTool)
+    client = tool._provider_client()
+    assert client is not None
+    assert client.timeout == client.default_timeout
